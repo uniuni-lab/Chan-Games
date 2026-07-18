@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>강찬의 업그레이드 미니 골프 게임</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; padding: 20px; background-color: #f4f4f4; margin: 0; }
+        h1 { color: #333; margin-bottom: 5px; }
+        .ui-container { display: flex; justify-content: center; gap: 20px; font-size: 18px; font-weight: bold; margin-bottom: 15px; align-items: center; }
+        .club-select { padding: 8px; font-size: 16px; border-radius: 5px; border: 1px solid #ccc; font-weight: bold; }
+        /* 골프 잔디구장 느낌의 캔버스 설정 */
+        canvas { background-color: #2ed573; border: 1px solid #20bf6b; border-radius: 8px; box-shadow: 0px 4px 10px rgba(0,0,0,0.15); cursor: crosshair; }
+        .instructions { color: #666; font-size: 14px; margin-top: 8px; line-height: 1.5; }
+        button { padding: 8px 15px; font-size: 14px; background-color: #2f3542; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        button:hover { background-color: #57606f; }
+        .bunker-info { color: #eccc68; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <h1>⛳ 강찬의 프로 골프 게임</h1>
+    
+    <!-- 상단 UI 영역 (타수 표시 및 골프채 선택) -->
+    <div class="ui-container">
+        <div>타수 (Strakes): <span id="strokes">0</span></div>
+        <div>
+            클럽 선택: 
+            <select id="clubSelect" class="club-select">
+                <option value="driver">🏌️‍♂️ 드라이버 (파워 100% - 멀리 날리기)</option>
+                <option value="wood">🏌️‍♂️ 우드 (파워 70% - 중간 거리)</option>
+                <option value="putter" selected>🏑 퍼터 (파워 35% - 정교한 조준)</option>
+            </select>
+        </div>
+        <button onclick="resetGame()">게임 리셋</button>
+    </div>
+    
+    <!-- 게임 화면 -->
+    <canvas id="golfCanvas" width="700" height="450"></canvas>
+    
+    <div class="instructions">
+        💡 <b>플레이 방법:</b> 흰색 공을 클릭한 채 뒤로 당겼다 놓으면 샷을 날립니다!<br>
+        ⚠️ <span class="bunker-info">노란색 사각형(벙커)</span>에 공이 들어가면 모래 저항 때문에 속도가 대폭 감소합니다. 상황에 맞는 클럽을 선택하세요!
+    </div>
+
+    <script>
+        const canvas = document.getElementById("golfCanvas");
+        const ctx = canvas.getContext("2d");
+        const strokesElement = document.getElementById("strokes");
+        const clubSelect = document.getElementById("clubSelect");
+
+        // 기본 물리 환경 변수
+        let friction = 0.98; // 기본 잔디 마찰력
+        const normalFriction = 0.98;
+        const bunkerFriction = 0.82; // 벙커 마찰력 (값이 낮을수록 빠르게 멈춤)
+        
+        // 공 객체 정보
+        let ball = { x: 80, y: 225, radius: 10, vx: 0, vy: 0, isAiming: false };
+        
+        // 홀컵(구멍) 정보
+        let hole = { x: 620, y: 225, radius: 14 };
+        
+        // 벙커(모래 함정) 영역 정보 (중앙 배치)
+        let bunker = { x: 300, y: 125, width: 120, height: 200 };
+        
+        // 마우스 드래그 좌표 정보
+        let mouse = { startX: 0, startY: 0, currentX: 0, currentY: 0 };
+        let strokes = 0;
+
+        // 마우스 이벤트 등록
+        canvas.addEventListener("mousedown", onMouseDown);
+        canvas.addEventListener("mousemove", onMouseMove);
+        canvas.addEventListener("mouseup", onMouseUp);
+
+        function onMouseDown(e) {
+            const rect = canvas.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const clickY = e.clientY - rect.top;
+
+            const dist = Math.hypot(clickX - ball.x, clickY - ball.y);
+            if (dist < ball.radius * 2 && ball.vx === 0 && ball.vy === 0) {
+                ball.isAiming = true;
+                mouse.startX = ball.x;
+                mouse.startY = ball.y;
+                mouse.currentX = clickX;
+                mouse.currentY = clickY;
+            }
+        }
+
+        function onMouseMove(e) {
+            if (!ball.isAiming) return;
+            const rect = canvas.getBoundingClientRect();
+            mouse.currentX = e.clientX - rect.left;
+            mouse.currentY = e.clientY - rect.top;
+        }
+
+        function onMouseUp(e) {
+            if (!ball.isAiming) return;
+            ball.isAiming = false;
+
+            const dx = mouse.startX - mouse.currentX;
+            const dy = mouse.startY - mouse.currentY;
+            
+            // 골프채(클럽) 종류에 따른 파워 배율 설정
+            let clubPower = 0.15; // 퍼터 기본값
+            const selectedClub = clubSelect.value;
+            
+            if (selectedClub === "driver") {
+                clubPower = 0.45; // 강력한 파워
+            } else if (selectedClub === "wood") {
+                clubPower = 0.30; // 중간 파워
+            }
+
+            ball.vx = dx * clubPower;
+            ball.vy = dy * clubPower;
+
+            strokes++;
+            strokesElement.innerText = strokes;
+        }
+
+        // 게임 루프 및 물리 연산
+        function update() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. 벙커(모래 함정) 그리기
+            ctx.fillStyle = "#eccc68"; // 모래 색상
+            ctx.fillRect(bunker.x, bunker.y, bunker.width, bunker.height);
+            // 벙커 테두리 효과
+            ctx.strokeStyle = "#ffa502";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(bunker.x, bunker.y, bunker.width, bunker.height);
+
+            // 2. 홀컵 그리기
+            ctx.beginPath();
+            ctx.arc(hole.x, hole.y, hole.radius, 0, Math.PI * 2);
+            ctx.fillStyle = "#2f3542";
+            ctx.fill();
+            ctx.closePath();
+
+            // 3. 공이 벙커 안에 있는지 체크하여 마찰력 변경
+            if (ball.x >= bunker.x && ball.x <= bunker.x + bunker.width &&
+                ball.y >= bunker.y && ball.y <= bunker.y + bunker.height) {
+                friction = bunkerFriction; // 모래 저항 적용
+            } else {
+                friction = normalFriction; // 일반 잔디 마찰력 적용
+            }
+
+            // 4. 공 이동 및 마찰력 반영
+            ball.x += ball.vx;
+            ball.y += ball.vy;
+            ball.vx *= friction;
+            ball.vy *= friction;
+
+            if (Math.abs(ball.vx) < 0.05) ball.vx = 0;
+            if (Math.abs(ball.vy) < 0.05) ball.vy = 0;
+
+            // 5. 벽 충돌 처리
+            if (ball.x - ball.radius < 0 || ball.x + ball.radius > canvas.width) {
+                ball.vx *= -1;
+                ball.x = ball.x - ball.radius < 0 ? ball.radius : canvas.width - ball.radius;
+            }
+            if (ball.y - ball.radius < 0 || ball.y + ball.radius > canvas.height) {
+                ball.vy *= -1;
+                ball.y = ball.y - ball.radius < 0 ? ball.radius : canvas.height - ball.radius;
+            }
+
+            // 6. 드래그 중일 때 가이드라인 표시
+            if (ball.isAiming) {
+                ctx.beginPath();
+                ctx.moveTo(ball.x, ball.y);
+                const targetX = ball.x + (mouse.startX - mouse.currentX);
+                const targetY = ball.y + (mouse.startY - mouse.currentY);
+                ctx.lineTo(targetX, targetY);
+                ctx.strokeStyle = "white";
+                ctx.lineWidth = 3;
+                ctx.stroke();
+                ctx.closePath();
+            }
+
+            // 7. 골프공 그리기
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = "white";
+            ctx.fill();
+            ctx.strokeStyle = "#ccc";
+            ctx.stroke();
+            ctx.closePath();
+
+            // 8. 홀인원 판정
+            const distanceToHole = Math.hypot(ball.x - hole.x, ball.y - hole.y);
+            if (distanceToHole < hole.radius) {
+                if (Math.hypot(ball.vx, ball.vy) < 2.5) { // 적절한 속도로 들어갔을 때만 성공
+                    alert(`🎉 홀인원 성공! 총 ${strokes}타 기록하셨습니다.`);
+                    resetGame();
+                }
+            }
+
+            requestAnimationFrame(update);
+        }
+
+        function resetGame() {
+            ball.x = 80;
+            ball.y = 225;
+            ball.vx = 0;
+            ball.vy = 0;
+            strokes = 0;
+            strokesElement.innerText = strokes;
+            clubSelect.value = "putter"; // 퍼터로 초기화
+        }
+
+        update();
+    </script>
+
+</body>
+</html>
